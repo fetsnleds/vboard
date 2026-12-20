@@ -525,7 +525,6 @@ class GestureTypingController:
     def finish_gesture(self, fallback_key_event):
         active_gesture = self.active_gesture
         self.active_gesture = None
-        self.keyboard.stop_key_repeat()
 
         if active_gesture is None:
             return

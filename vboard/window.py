@@ -2192,7 +2192,6 @@ class VirtualKeyboard(Gtk.Window):
         if event.type in (Gdk.EventType._2BUTTON_PRESS, Gdk.EventType._3BUTTON_PRESS):
             return True
 
-        self.stop_key_repeat()
         self.clear_suggestion_override(update=False)
 
         if event.button == 3:
@@ -2208,19 +2207,6 @@ class VirtualKeyboard(Gtk.Window):
             self.reset_modifiers()
             return False
 
-        if key_event in self.modifiers:
-            self.update_modifier(key_event, not self.modifiers[key_event])
-
-            if self.modifiers["Shift_L"] and self.modifiers["Shift_R"]:
-                self.update_modifier("Shift_L", False)
-                self.update_modifier("Shift_R", False)
-
-            self.update_key_labels()
-            if self.modifiers[key_event]:
-                self.emit_mod_press(key_event)
-            else:
-                self.emit_mod_release(key_event)
-            return False
 
         if self.gesture_controller is not None and self.gesture_controller.handle_key_press(
             widget,
@@ -2229,8 +2215,7 @@ class VirtualKeyboard(Gtk.Window):
         ):
             return False
 
-        self.emit_key(key_event)
-        self.delay_source = GLib.timeout_add(400, self.start_repeat, key_event)
+        self.backend.emit_key_press(key_event)
         return False
 
     def on_key_button_motion_event(self, widget, event, key_event):
@@ -2248,25 +2233,27 @@ class VirtualKeyboard(Gtk.Window):
             key_event,
         ):
             return False
+        
+        if key_event in self.modifiers:
+            self.update_modifier(key_event, not self.modifiers[key_event])
 
-        self.stop_key_repeat()
+            if self.modifiers["Shift_L"] and self.modifiers["Shift_R"]:
+                self.update_modifier("Shift_L", False)
+                self.update_modifier("Shift_R", False)
+
+            self.update_key_labels()
+            if self.modifiers[key_event]:
+                self.emit_mod_press(key_event)
+            else:
+                self.emit_mod_release(key_event)
+            return False
+        self.backend.emit_key_release(key_event)
+        active_modifiers = self.modifiers
+        if self.gesture_controller is not None:
+            self.gesture_controller.note_non_gesture_key()
+        self.track_current_word(key_event, active_modifiers)
+        self.reset_modifiers()
         return False
-
-    def stop_key_repeat(self):
-        if hasattr(self, "delay_source"):
-            GLib.source_remove(self.delay_source)
-            del self.delay_source
-        if hasattr(self, "repeat_source"):
-            GLib.source_remove(self.repeat_source)
-            del self.repeat_source
-
-    def start_repeat(self, key_event):
-        self.repeat_source = GLib.timeout_add(100, self.repeat_key, key_event)
-        return False
-
-    def repeat_key(self, key_event):
-        self.emit_key(key_event)
-        return True
 
     def emit_shifted_key(self, key_event):
         self.backend.emit_key_press('Shift_L')
