@@ -937,6 +937,10 @@ class VirtualKeyboard(Gtk.Window):
 
     def get_active_key_rows(self):
         return self.get_layout_config()["rows"]
+    
+    def get_key_widths(self):
+        layout = self.get_layout_config()
+        return layout["widths"]
 
     def get_active_key_labels(self):
         return self.get_layout_config()["labels"]
@@ -2118,10 +2122,17 @@ class VirtualKeyboard(Gtk.Window):
             if key_event in self.modifiers:
                 self.modifier_buttons[key_event] = button
 
-            width = KEY_WIDTHS.get(key_event, 2)
-
+            width = self.get_button_width(key_event)
+            
             grid.attach(button, col, row_index, width, 1)
             col += width
+
+    def get_button_width(self, key_event):
+        key_widths = self.get_key_widths()
+        width = key_widths.get(key_event)
+        if width == None:
+            width = KEY_WIDTHS.get(key_event, 2)
+        return width
 
     def get_button_label(self, key_event):
         if key_event == "CapsLock":

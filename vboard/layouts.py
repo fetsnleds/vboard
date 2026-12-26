@@ -48,6 +48,7 @@ def load_keyboard_layout(path):
         "id": layout["id"],
         "label": layout["label"],
         "order": layout.get("order"),
+        "widths": layout.get("widths", {}),
         "rows": layout["rows"],
         "labels": layout.get("labels", {}),
         "shifted": layout.get("shifted", {}),
