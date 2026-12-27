@@ -8,9 +8,7 @@ MODIFIER_KEYS = (
     "Ctrl_L",
     "Ctrl_R",
     "Alt_L",
-    "Alt_R",
-    "Super_L",
-    "Super_R",
+    "Alt_R"
 )
 
 DEFAULT_KEYBOARD_LAYOUT = "en"
@@ -19,9 +17,7 @@ COMMAND_MODIFIER_KEYS = (
     "Ctrl_L",
     "Ctrl_R",
     "Alt_L",
-    "Alt_R",
-    "Super_L",
-    "Super_R",
+    "Alt_R"
 )
 
 ONBOARD_BACKGROUND_PRESET = "__onboard__"

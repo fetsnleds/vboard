@@ -99,6 +99,13 @@ class UInputBackend(InputBackend):
             "↑": uinput.KEY_UP,
             "Super_L": uinput.KEY_LEFTMETA,
             "Super_R": uinput.KEY_RIGHTMETA,
+            "Pos1": uinput.KEY_HOME,
+            "End": uinput.KEY_END,
+            "Del": uinput.KEY_DELETE,
+            "Menu": uinput.KEY_MENU,
+            "PgUp": uinput.KEY_PAGEUP,
+            "PgDn": uinput.KEY_PAGEDOWN,
+            "Enter2": uinput.KEY_ENTER
         }
         if less_key is not None:
             self.key_map["<"] = less_key

@@ -13,7 +13,6 @@ from .constants import (
     LIGHT_BACKGROUND_COLORS,
     MODIFIER_KEYS,
     ONBOARD_BACKGROUND_PRESET,
-    SUGGESTION_LIMIT,
     VERSION,
 )
 from .environment import DESKTOP_ENV
@@ -28,7 +27,6 @@ from .gtk import (
 )
 from .input_backends import NullInputBackend, UInputBackend
 from .layouts import get_default_layout_key, get_layout_choices, load_keyboard_layouts
-from .suggestions import HunspellSuggestionEngine
 
 
 BUG_REPORT_URL = "https://github.com/archisman-panigrahi/vboard/issues/"
@@ -137,8 +135,8 @@ class StatusNotifierTrayIcon:
     WATCHER_PATH = "/StatusNotifierWatcher"
     DBUS_NAME = "org.freedesktop.DBus"
     DBUS_PATH = "/org/freedesktop/DBus"
-    MENU_SEPARATOR_ID = 5
-    MENU_LAYOUT_ID = 6
+    MENU_SEPARATOR_ID = 2
+    MENU_LAYOUT_ID = 3
     MENU_SECOND_SEPARATOR_ID = 100
     MENU_LAYOUT_ID_OFFSET = 1000
 
@@ -277,10 +275,11 @@ class StatusNotifierTrayIcon:
         invocation,
     ):
         if method_name == "GetLayout":
+            parent_id, _depth, _property_names = parameters.unpack()
             invocation.return_value(
                 GLib.Variant(
                     "(u(ia{sv}av))",
-                    (self.menu_revision, self.get_menu_layout()),
+                    (self.menu_revision, self.get_menu_layout(parent_id)),
                 )
             )
             return
@@ -349,33 +348,6 @@ class StatusNotifierTrayIcon:
         rows = [
             (1, {"label": "Hide" if self.window.get_visible() else "Show"}),
             (
-                2,
-                {
-                    "label": "Text Prediction",
-                    "toggle-type": "checkmark",
-                    "toggle-state": int(self.window.text_prediction_enabled),
-                },
-            ),
-            (
-                3,
-                {
-                    "label": "Touch Typing (requires app restart)",
-                    "toggle-type": "checkmark",
-                    "toggle-state": int(self.window.gesture_enabled),
-                },
-            ),
-            (
-                4,
-                {
-                    "label": "Visual Feedback",
-                    "enabled": self.window.gesture_enabled,
-                    "toggle-type": "checkmark",
-                    "toggle-state": int(
-                        self.window.gesture_visual_feedback_enabled
-                    ),
-                },
-            ),
-            (
                 self.MENU_SEPARATOR_ID,
                 {"type": "separator", "enabled": False},
             ),
@@ -390,9 +362,9 @@ class StatusNotifierTrayIcon:
                 self.MENU_SECOND_SEPARATOR_ID,
                 {"type": "separator", "enabled": False},
             ),
-            (8, {"label": "About"}),
-            (10, {"label": "Report bugs"}),
-            (9, {"label": "Quit"}),
+            (5, {"label": "About"}),
+            (6, {"label": "Report bugs"}),
+            (7, {"label": "Quit"}),
         ]
         return rows
 
@@ -439,11 +411,16 @@ class StatusNotifierTrayIcon:
             (item_id, self.get_menu_properties(item_id), children or []),
         )
 
-    def get_menu_layout(self):
+    def get_menu_layout(self, parent_id=0):
         layout_children = [
             self.menu_layout_item(self.layout_item_id(index))
             for index, _choice in enumerate(self.window.keyboard_layout_choices)
         ]
+        if parent_id == self.MENU_LAYOUT_ID:
+            return (parent_id, self.get_menu_properties(parent_id), layout_children)
+        if parent_id != 0:
+            return (parent_id, self.get_menu_properties(parent_id), [])
+
         children = []
         for item_id, _properties in self.menu_rows():
             if item_id == self.MENU_LAYOUT_ID:
@@ -461,16 +438,9 @@ class StatusNotifierTrayIcon:
 
         actions = {
             1: lambda: self.window.on_tray_activate(None),
-            2: lambda: self.window.set_text_prediction_enabled(
-                not self.window.text_prediction_enabled
-            ),
-            3: self.toggle_gesture_typing,
-            4: lambda: self.window.set_gesture_visual_feedback_enabled(
-                not self.window.gesture_visual_feedback_enabled
-            ),
-            8: lambda: self.window.on_tray_about(None),
-            9: lambda: self.window.on_tray_quit(None),
-            10: lambda: self.window.open_bug_report_url(),
+            5: lambda: self.window.on_tray_about(None),
+            6: lambda: self.window.open_bug_report_url(),
+            7: lambda: self.window.on_tray_quit(None),
         }
         if item_id in actions:
             GLib.idle_add(actions[item_id])
@@ -480,12 +450,6 @@ class StatusNotifierTrayIcon:
         if 0 <= layout_index < len(self.window.keyboard_layout_choices):
             layout_key = self.window.keyboard_layout_choices[layout_index][0]
             GLib.idle_add(self.window.set_keyboard_layout, layout_key)
-
-    def toggle_gesture_typing(self):
-        if self.window.gesture_enabled:
-            self.window.disable_gesture_typing()
-        else:
-            self.window.enable_gesture_typing()
 
     def emit_menu_updated(self):
         if self.menu_registration_id is None:
@@ -525,12 +489,7 @@ class StatusNotifierTrayIcon:
 
 
 class VirtualKeyboard(Gtk.Window):
-    BASE_KEY_HEIGHT = 52
-    BASE_SUGGESTION_HEIGHT = 34
-    BASE_SUGGESTION_FONT_SIZE = 15
-    BASE_SUGGESTION_SPACING = 4
-    BASE_SUGGESTION_MARGIN = 3
-    BASE_SUGGESTION_MARGIN_BOTTOM = 1
+    BASE_KEY_HEIGHT = 26
 
     def __init__(self, application=None):
         super().__init__(title=APP_DISPLAY_NAME, name="toplevel")
@@ -576,9 +535,6 @@ class VirtualKeyboard(Gtk.Window):
         self.opacity = "0.90"
         self.text_color = "white"
         self.style_variant = "onboard"
-        self.text_prediction_enabled = True
-        self.gesture_enabled = True
-        self.gesture_visual_feedback_enabled = True
         self.start_minimized = False
         self.keyboard_layout = DEFAULT_KEYBOARD_LAYOUT
         self.read_settings()
@@ -591,33 +547,24 @@ class VirtualKeyboard(Gtk.Window):
         self.header = Gtk.HeaderBar()
         self.header.set_title(APP_DISPLAY_NAME)
         self.header.set_show_close_button(True)
+        self.header.set_has_subtitle(False)
         self.buttons = []
         self.key_buttons = {}
         self.modifier_buttons = {}
         self.current_word = ""
-        self.suggestion_engine = HunspellSuggestionEngine()
-        self.suggestion_buttons = []
-        self.suggestion_override = None
         self.color_combobox = Gtk.ComboBoxText()
         self.tray_icon = None
         self.tray_menu = None
         self.tray_toggle_item = None
-        self.tray_prediction_item = None
-        self.tray_gesture_item = None
-        self.tray_visual_feedback_item = None
         self.tray_start_minimized_item = None
         self.tray_layout_items = {}
         self.settings_dialog = None
-        self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
         self.css_provider = Gtk.CssProvider()
         self._css_provider_registered = False
-        self._last_suggestion_scale = None
         self.caps_lock_active = False
         self._syncing_tray_items = False
         self.layout_character_lookup = {}
-        self.suggestion_font_size = self.BASE_SUGGESTION_FONT_SIZE
-        self.gesture_controller = None
         self.set_titlebar(self.header)
         self.set_name("vboard-main")
         self.set_default_icon_name(self.get_app_icon_name())
@@ -634,24 +581,8 @@ class VirtualKeyboard(Gtk.Window):
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add(content)
 
-        self.suggestion_revealer = Gtk.Revealer()
-        self.suggestion_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-        self.suggestion_revealer.set_no_show_all(True)
-        self.suggestion_revealer.set_reveal_child(self.text_prediction_enabled)
-
-        self.suggestion_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        self.suggestion_bar.set_name("suggestion-bar")
-        self.suggestion_bar.set_margin_start(3)
-        self.suggestion_bar.set_margin_end(3)
-        self.suggestion_bar.set_margin_top(3)
-        self.suggestion_bar.set_margin_bottom(1)
-        self.suggestion_revealer.add(self.suggestion_bar)
-        self.create_suggestion_buttons()
-
         grid_overlay = Gtk.Overlay()
         self.grid_overlay = grid_overlay
-        content.pack_start(self.suggestion_revealer, False, False, 0)
-        self.update_suggestion_bar_visibility()
         content.pack_start(grid_overlay, True, True, 0)
 
         grid = Gtk.Grid()
@@ -660,22 +591,15 @@ class VirtualKeyboard(Gtk.Window):
         grid.set_margin_start(3)
         grid.set_margin_end(3)
         grid.set_name("grid")
-        grid.connect("size-allocate", self.on_grid_size_allocate)
         self.grid = grid
         grid_overlay.add(grid)
         self.apply_css()
-        if self.text_prediction_enabled:
-            GLib.idle_add(self.preload_suggestions)
-            GLib.idle_add(self.update_suggestion_bar_scale)
 
         self.keyboard_layout = self.normalize_keyboard_layout(self.keyboard_layout)
         self.refresh_layout_character_lookup()
 
         for row_index, keys in enumerate(self.get_active_key_rows()):
             self.create_row(grid, row_index, keys)
-
-        if self.gesture_enabled:
-            self.enable_gesture_typing(sync_controls=False, save=False)
 
         self.sync_caps_lock_from_system(connect=True)
 
@@ -752,9 +676,6 @@ class VirtualKeyboard(Gtk.Window):
         self.tray_icon = None
         self.tray_menu = None
         self.tray_toggle_item = None
-        self.tray_prediction_item = None
-        self.tray_gesture_item = None
-        self.tray_visual_feedback_item = None
         self.tray_start_minimized_item = None
         self.tray_layout_items = {}
         if warning:
@@ -766,22 +687,6 @@ class VirtualKeyboard(Gtk.Window):
         self.tray_toggle_item.connect("activate", self.on_tray_toggle)
         tray_menu.append(self.tray_toggle_item)
 
-        self.tray_prediction_item = Gtk.CheckMenuItem(label="Text Prediction")
-        self.tray_prediction_item.connect("toggled", self.on_tray_prediction_toggled)
-        tray_menu.append(self.tray_prediction_item)
-
-        self.tray_gesture_item = Gtk.CheckMenuItem(
-            label="Touch Typing (requires app restart)"
-        )
-        self.tray_gesture_item.connect("toggled", self.on_tray_gesture_toggled)
-        tray_menu.append(self.tray_gesture_item)
-
-        self.tray_visual_feedback_item = Gtk.CheckMenuItem(label="Visual Feedback")
-        self.tray_visual_feedback_item.connect(
-            "toggled", self.on_tray_visual_feedback_toggled
-        )
-        tray_menu.append(self.tray_visual_feedback_item)
-
         self.tray_start_minimized_item = Gtk.CheckMenuItem(label="Start Minimized")
         self.tray_start_minimized_item.connect(
             "toggled", self.on_tray_start_minimized_toggled
@@ -789,7 +694,7 @@ class VirtualKeyboard(Gtk.Window):
         tray_menu.append(self.tray_start_minimized_item)
 
         tray_menu.append(Gtk.SeparatorMenuItem())
-
+        
         layout_item = Gtk.MenuItem(label="Keyboard Layout")
         layout_menu = Gtk.Menu()
         self.tray_layout_items = {}
@@ -810,7 +715,7 @@ class VirtualKeyboard(Gtk.Window):
         tray_menu.append(layout_item)
 
         tray_menu.append(Gtk.SeparatorMenuItem())
-
+        
         about_item = Gtk.MenuItem(label="About")
         about_item.connect("activate", self.on_tray_about)
         tray_menu.append(about_item)
@@ -882,22 +787,6 @@ class VirtualKeyboard(Gtk.Window):
     def on_tray_toggle(self, widget):
         self.on_tray_activate(None)
 
-    def on_tray_prediction_toggled(self, widget):
-        if not self._syncing_tray_items:
-            self.set_text_prediction_enabled(widget.get_active())
-
-    def on_tray_gesture_toggled(self, widget):
-        if self._syncing_tray_items:
-            return
-        if widget.get_active():
-            self.enable_gesture_typing()
-        else:
-            self.disable_gesture_typing()
-
-    def on_tray_visual_feedback_toggled(self, widget):
-        if not self._syncing_tray_items:
-            self.set_gesture_visual_feedback_enabled(widget.get_active())
-
     def on_tray_start_minimized_toggled(self, widget):
         if not self._syncing_tray_items:
             self.set_start_minimized(widget.get_active())
@@ -909,15 +798,6 @@ class VirtualKeyboard(Gtk.Window):
     def sync_tray_items(self):
         self._syncing_tray_items = True
         try:
-            if self.tray_prediction_item is not None:
-                self.tray_prediction_item.set_active(self.text_prediction_enabled)
-            if self.tray_gesture_item is not None:
-                self.tray_gesture_item.set_active(self.gesture_enabled)
-            if self.tray_visual_feedback_item is not None:
-                self.tray_visual_feedback_item.set_active(
-                    self.gesture_visual_feedback_enabled
-                )
-                self.tray_visual_feedback_item.set_sensitive(self.gesture_enabled)
             if self.tray_start_minimized_item is not None:
                 self.tray_start_minimized_item.set_active(self.start_minimized)
             for layout_key, item in self.tray_layout_items.items():
@@ -937,6 +817,10 @@ class VirtualKeyboard(Gtk.Window):
 
     def get_active_key_rows(self):
         return self.get_layout_config()["rows"]
+    
+    def get_key_widths(self):
+        layout = self.get_layout_config()
+        return layout["widths"]
 
     def get_active_key_labels(self):
         return self.get_layout_config()["labels"]
@@ -992,7 +876,6 @@ class VirtualKeyboard(Gtk.Window):
             self.create_row(self.grid, row_index, keys)
 
         self.grid.show_all()
-        self.update_suggestion_bar_scale()
 
     def set_keyboard_layout(self, layout_key):
         normalized_layout = self.normalize_keyboard_layout(layout_key)
@@ -1002,87 +885,9 @@ class VirtualKeyboard(Gtk.Window):
         self.keyboard_layout = normalized_layout
         self.refresh_layout_character_lookup()
         self.rebuild_keyboard_grid()
-        if self.gesture_controller is not None:
-            self.gesture_controller.refresh_layout_cache()
-            self.gesture_controller.queue_overlay_draw()
-
-        self.clear_suggestion_override(update=False)
-        self.current_word = ""
-        self.update_suggestions()
         self.sync_tray_items()
 
         self.save_settings()
-
-    def sync_gesture_controls(self):
-        if (
-            self.settings_gesture_check is not None
-            and self.settings_gesture_check.get_active() != self.gesture_enabled
-        ):
-            self.settings_gesture_check.set_active(self.gesture_enabled)
-        self.sync_tray_items()
-
-    def sync_visual_feedback_controls(self):
-        if self.settings_visual_feedback_check is not None:
-            self.settings_visual_feedback_check.set_sensitive(self.gesture_enabled)
-            if (
-                self.settings_visual_feedback_check.get_active()
-                != self.gesture_visual_feedback_enabled
-            ):
-                self.settings_visual_feedback_check.set_active(
-                    self.gesture_visual_feedback_enabled
-                )
-        self.sync_tray_items()
-
-    def set_gesture_visual_feedback_enabled(self, enabled, sync_controls=True):
-        self.gesture_visual_feedback_enabled = bool(enabled)
-        if self.gesture_controller is not None:
-            self.gesture_controller.set_visual_feedback_enabled(
-                self.gesture_visual_feedback_enabled
-            )
-        if sync_controls:
-            self.sync_visual_feedback_controls()
-        self.save_settings()
-
-    def enable_gesture_typing(self, sync_controls=True, save=True):
-        if self.gesture_controller is None:
-            gesture_module = importlib.import_module(f"{__package__}.gesture")
-            self.gesture_controller = gesture_module.GestureTypingController(
-                self,
-                self.grid_overlay,
-            )
-            self.gesture_controller.refresh_layout_cache()
-            self.gesture_controller.queue_overlay_draw()
-        self.gesture_controller.set_visual_feedback_enabled(
-            self.gesture_visual_feedback_enabled
-        )
-
-        self.gesture_enabled = True
-        if sync_controls:
-            self.sync_gesture_controls()
-            self.sync_visual_feedback_controls()
-        if save:
-            self.save_settings()
-
-    def disable_gesture_typing(self, sync_controls=True, save=True):
-        had_gesture_commit = (
-            self.gesture_controller is not None and self.gesture_controller.has_committed_text()
-        )
-
-        if self.gesture_controller is not None:
-            self.gesture_controller.destroy()
-            self.gesture_controller = None
-
-        self.gesture_enabled = False
-        if had_gesture_commit:
-            self.suggestion_override = None
-            self.update_suggestions()
-
-        sys.modules.pop(f"{__package__}.gesture", None)
-        if sync_controls:
-            self.sync_gesture_controls()
-            self.sync_visual_feedback_controls()
-        if save:
-            self.save_settings()
 
     def on_tray_about(self, widget):
         about_dialog = Gtk.AboutDialog()
@@ -1097,7 +902,6 @@ class VirtualKeyboard(Gtk.Window):
             "Special thanks to honjow for the icon and patches.\n"
             "Thanks to Yavuz Kagan Yadigar for the enhanced theme inspiration.\n"
             "Thanks to onboard developers for the droid theme inspiration.\n"
-            "Thanks to the Hunspell project for the suggestion engine.\n"
             "This project is licensed under GPLv3."
         )
         about_dialog.set_copyright(
@@ -1185,6 +989,10 @@ class VirtualKeyboard(Gtk.Window):
                     break
 
         self.color_combobox.set_active(active_index)
+        self.color_combobox.set_no_show_all(True)
+        for button in self.buttons:
+            if button.get_label() != "☰":
+                button.set_no_show_all(True)
 
     def open_settings_dialog(self, widget=None):
         if self.settings_dialog is not None:
@@ -1205,27 +1013,6 @@ class VirtualKeyboard(Gtk.Window):
         grid = Gtk.Grid(column_spacing=12, row_spacing=10)
         content.add(grid)
 
-        prediction_check = Gtk.CheckButton(label="Text Prediction")
-        prediction_check.set_active(self.text_prediction_enabled)
-        prediction_check.connect("toggled", self.on_settings_prediction_toggled)
-        grid.attach(prediction_check, 0, 0, 2, 1)
-
-        gesture_check = Gtk.CheckButton(
-            label="Touch Typing (requires app restart)"
-        )
-        gesture_check.set_active(self.gesture_enabled)
-        gesture_check.connect("toggled", self.on_settings_gesture_toggled)
-        grid.attach(gesture_check, 0, 1, 2, 1)
-        self.settings_gesture_check = gesture_check
-
-        visual_feedback_check = Gtk.CheckButton(label="Visual Feedback")
-        visual_feedback_check.set_active(self.gesture_visual_feedback_enabled)
-        visual_feedback_check.set_sensitive(self.gesture_enabled)
-        visual_feedback_check.connect(
-            "toggled", self.on_settings_visual_feedback_toggled
-        )
-        grid.attach(visual_feedback_check, 0, 2, 2, 1)
-        self.settings_visual_feedback_check = visual_feedback_check
 
         start_minimized_check = Gtk.CheckButton(label="Start Minimized")
         start_minimized_check.set_active(self.start_minimized)
@@ -1261,22 +1048,6 @@ class VirtualKeyboard(Gtk.Window):
 
     def on_settings_dialog_destroy(self, dialog):
         self.settings_dialog = None
-        self.settings_gesture_check = None
-        self.settings_visual_feedback_check = None
-
-    def on_settings_prediction_toggled(self, widget):
-        self.set_text_prediction_enabled(widget.get_active())
-
-    def on_settings_gesture_toggled(self, widget):
-        if widget.get_active():
-            self.enable_gesture_typing()
-        else:
-            self.disable_gesture_typing()
-        if self.settings_visual_feedback_check is not None:
-            self.settings_visual_feedback_check.set_sensitive(self.gesture_enabled)
-
-    def on_settings_visual_feedback_toggled(self, widget):
-        self.set_gesture_visual_feedback_enabled(widget.get_active())
 
     def on_settings_start_minimized_toggled(self, widget):
         self.set_start_minimized(widget.get_active())
@@ -1295,42 +1066,6 @@ class VirtualKeyboard(Gtk.Window):
     def on_settings_quit_clicked(self, widget):
         self.on_tray_quit(widget)
 
-    def create_suggestion_buttons(self):
-        for _ in range(SUGGESTION_LIMIT):
-            button = Gtk.Button()
-            button.set_name("suggestion-button")
-            button.set_label(" ")
-            button.set_sensitive(False)
-            button.connect("clicked", self.on_suggestion_clicked)
-            self.suggestion_bar.pack_start(button, True, True, 0)
-            self.suggestion_buttons.append(button)
-
-    def update_suggestion_bar_visibility(self):
-        self.suggestion_revealer.set_reveal_child(self.text_prediction_enabled)
-        if self.text_prediction_enabled:
-            self.suggestion_revealer.show()
-            self.suggestion_bar.show_all()
-        else:
-            self.suggestion_revealer.hide()
-        self._last_suggestion_scale = None
-        self.update_suggestion_bar_scale()
-
-    def set_text_prediction_enabled(self, enabled):
-        enabled = bool(enabled)
-        if enabled == self.text_prediction_enabled:
-            return
-
-        self.text_prediction_enabled = enabled
-        self.current_word = ""
-        self.clear_suggestion_override(update=False)
-        self.update_suggestion_bar_visibility()
-        self.update_suggestions()
-        if self.text_prediction_enabled:
-            GLib.idle_add(self.preload_suggestions)
-        self.sync_tray_items()
-
-        self.save_settings()
-
     def set_start_minimized(self, enabled):
         enabled = bool(enabled)
         if enabled == self.start_minimized:
@@ -1340,64 +1075,11 @@ class VirtualKeyboard(Gtk.Window):
         self.sync_tray_items()
         self.save_settings()
 
-    def preload_suggestions(self):
-        self.suggestion_engine.ensure_loaded()
-        return False
-
     def on_resize(self, widget, event):
         self.width, self.height = self.get_size()
         x, y = self.get_position()
         if x > 0 and y > 0:
             self.pos_x, self.pos_y = x, y
-        if self.gesture_controller is not None:
-            self.gesture_controller.refresh_layout_cache()
-        self.update_suggestion_bar_scale()
-
-    def on_grid_size_allocate(self, widget, allocation):
-        if self.gesture_controller is not None:
-            self.gesture_controller.refresh_layout_cache()
-            self.gesture_controller.queue_overlay_draw()
-        self.update_suggestion_bar_scale()
-
-    def update_suggestion_bar_scale(self):
-        if not self.text_prediction_enabled:
-            return False
-
-        grid_height = self.grid.get_allocated_height() if hasattr(self, "grid") else 0
-        if grid_height <= 0:
-            return False
-
-        row_height = grid_height / max(1, len(self.get_active_key_rows()))
-        scale = row_height / self.BASE_KEY_HEIGHT
-        suggestion_height = max(24, int(round(self.BASE_SUGGESTION_HEIGHT * scale)))
-        suggestion_font_size = max(10, int(round(self.BASE_SUGGESTION_FONT_SIZE * scale)))
-        spacing = max(1, int(round(self.BASE_SUGGESTION_SPACING * scale)))
-        margin = max(1, int(round(self.BASE_SUGGESTION_MARGIN * scale)))
-        margin_bottom = max(0, int(round(self.BASE_SUGGESTION_MARGIN_BOTTOM * scale)))
-        scale_values = (
-            suggestion_height,
-            suggestion_font_size,
-            spacing,
-            margin,
-            margin_bottom,
-        )
-
-        if scale_values == self._last_suggestion_scale:
-            return False
-
-        self._last_suggestion_scale = scale_values
-        self.suggestion_font_size = suggestion_font_size
-        self.suggestion_bar.set_spacing(spacing)
-        self.suggestion_bar.set_margin_start(margin)
-        self.suggestion_bar.set_margin_end(margin)
-        self.suggestion_bar.set_margin_top(margin)
-        self.suggestion_bar.set_margin_bottom(margin_bottom)
-
-        for button in self.suggestion_buttons:
-            button.set_size_request(-1, suggestion_height)
-
-        self.apply_css()
-        return False
 
     def on_map_keep_above(self, widget, event):
         self.request_keep_above()
@@ -1558,34 +1240,24 @@ class VirtualKeyboard(Gtk.Window):
         if self.style_variant == "onboard":
             css = f"""
             #vboard-main {{
-                background-color: {rgba((18, 24, 33), 1.0)};
-                background-image: linear-gradient(
-                    to bottom,
-                    {rgba((28, 35, 46), 1.0)},
-                    {rgba((18, 24, 33), 1.0)}
-                );
+                background: {rgba((18, 24, 33), 1.0)};
                 border: 1px solid {rgba((7, 11, 18), 0.95)};
-                border-radius: 16px;
                 color: {rgba((239, 243, 250), 1.0)};
             }}
 
             #vboard-main headerbar {{
-                background-color: {rgba((31, 39, 53), 0.96)};
-                background-image: linear-gradient(
-                    to bottom,
-                    {rgba((52, 61, 78), 0.96)},
-                    {rgba((31, 39, 53), 0.96)}
-                );
+                background: {rgba((18, 24, 33), 1.0)};
                 border: 0px;
                 border-bottom: 1px solid {rgba((8, 12, 19), 0.9)};
                 box-shadow: none;
                 padding: 4px 6px;
+                min-height: 0px;
             }}
 
             #vboard-main headerbar button {{
                 min-width: 40px;
-                min-height: 34px;
-                padding: 0px;
+                min-height: 20px;
+                padding: 4px;
                 border: 1px solid {rgba((13, 21, 33), 1.0)};
                 border-radius: 8px;
                 margin: 0px 2px;
@@ -1602,7 +1274,7 @@ class VirtualKeyboard(Gtk.Window):
 
             #vboard-main headerbar .titlebutton {{
                 min-width: 50px;
-                min-height: 40px;
+                min-height: 20px;
             }}
 
             #vboard-main headerbar button:hover,
@@ -1639,13 +1311,13 @@ class VirtualKeyboard(Gtk.Window):
 
             #vboard-main #grid button label {{
                 color: {rgba((244, 247, 251), 1.0)};
-                font-size: 19px;
+                font-size: 14px;
                 font-weight: 500;
             }}
 
             #vboard-main #grid button {{
                 min-width: 10px;
-                min-height: 52px;
+                min-height: 26px;
                 border: 1px solid {rgba((12, 20, 32), 1.0)};
                 border-radius: 8px;
                 background-color: {rgba((48, 58, 76), 1.0)};
@@ -1713,9 +1385,8 @@ class VirtualKeyboard(Gtk.Window):
 
             #vboard-main #esc-button {{
                 min-width: 60px;
-                min-height: 34px;
+                min-height: 20px;
                 border: 1px solid {rgba((17, 24, 36), 1.0)};
-                border-radius: 8px;
                 color: {rgba((247, 248, 251), 1.0)};
                 background-color: {rgba((51, 64, 89), 1.0)};
                 background-image: linear-gradient(
@@ -1744,59 +1415,20 @@ class VirtualKeyboard(Gtk.Window):
                 color: {rgba((239, 243, 250), 1.0)};
                 padding: 5px;
                 border: 1px solid {rgba((13, 21, 33), 1.0)};
-                border-radius: 8px;
                 background-image: linear-gradient(
                     to bottom,
                     {rgba((69, 80, 101), 1.0)},
                     {rgba((40, 50, 68), 1.0)}
                 );
             }}
-
-            #vboard-main #suggestion-bar {{
-                background-color: transparent;
-            }}
-
-            #vboard-main #suggestion-button {{
-                border: 1px solid {rgba((17, 25, 37), 1.0)};
-                border-radius: 8px;
-                background-color: {rgba((32, 41, 56), 1.0)};
-                background-image: linear-gradient(
-                    to bottom,
-                    {rgba((51, 64, 85), 1.0)},
-                    {rgba((32, 41, 56), 1.0)}
-                );
-                min-height: 0px;
-                padding: 2px 8px;
-                box-shadow: inset 0 1px {rgba((255, 255, 255), 0.06)};
-            }}
-
-            #vboard-main #suggestion-button label,
-            #vboard-main #suggestion-button:disabled label {{
-                color: {rgba((216, 223, 234), 1.0)};
-                font-size: {self.suggestion_font_size}px;
-            }}
-
-            #vboard-main #suggestion-button.has-suggestion {{
-                border: 1px solid {rgba((37, 49, 68), 1.0)};
-            }}
-
-            #vboard-main #suggestion-button.has-suggestion:hover {{
-                border: 1px solid {rgba((115, 130, 154), 1.0)};
-                background-image: linear-gradient(
-                    to bottom,
-                    {rgba((59, 73, 96), 1.0)},
-                    {rgba((38, 49, 68), 1.0)}
-                );
-            }}
             """
         elif self.style_variant == "enhanced":
             base_rgb = parse_rgb_value(self.bg_color)
             window_rgb = adjust_rgb(base_rgb, -40)
-            header_rgb = adjust_rgb(base_rgb, -18)
+            header_rgb = adjust_rgb(base_rgb, -40)
             key_rgb = adjust_rgb(base_rgb, 30)
             hover_rgb = adjust_rgb(base_rgb, 48)
             pressed_rgb = adjust_rgb(base_rgb, 78)
-            suggestion_rgb = adjust_rgb(base_rgb, 18)
             text_rgb = contrast_text_rgb(key_rgb)
             accent = accent_color(base_rgb)
             css = f"""
@@ -1806,15 +1438,16 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main headerbar {{
-                background-color: {rgba(header_rgb, 1.0)};
+                background: {rgba(header_rgb, 1.0)};
                 border: 0px;
                 box-shadow: none;
                 padding: 4px 6px;
+                min-height: 0px;
             }}
 
             #vboard-main headerbar button {{
                 min-width: 40px;
-                min-height: 34px;
+                min-height: 20px;
                 padding: 0px;
                 border: 1px solid transparent;
                 border-radius: 6px;
@@ -1827,7 +1460,7 @@ class VirtualKeyboard(Gtk.Window):
 
             #vboard-main headerbar .titlebutton {{
                 min-width: 50px;
-                min-height: 40px;
+                min-height: 20px;
             }}
 
             #vboard-main headerbar button:hover,
@@ -1856,13 +1489,13 @@ class VirtualKeyboard(Gtk.Window):
 
             #vboard-main #grid button label {{
                 color: rgb({rgb_css(text_rgb)});
-                font-size: 19px;
+                font-size: 14px;
                 font-weight: 500;
             }}
 
             #vboard-main #grid button {{
                 min-width: 10px;
-                min-height: 52px;
+                min-height: 26px;
                 border: 1px solid transparent;
                 border-radius: 7px;
                 background-color: {rgba(key_rgb, 1.0)};
@@ -1908,7 +1541,7 @@ class VirtualKeyboard(Gtk.Window):
 
             #vboard-main #esc-button {{
                 min-width: 60px;
-                min-height: 34px;
+                min-height: 20px;
                 border: 1px solid transparent;
                 border-radius: 6px;
                 color: rgb({rgb_css(text_rgb)});
@@ -1934,34 +1567,6 @@ class VirtualKeyboard(Gtk.Window):
                 background-color: transparent;
                 background-image: none;
             }}
-
-            #vboard-main #suggestion-bar {{
-                background-color: transparent;
-            }}
-
-            #vboard-main #suggestion-button {{
-                border: 1px solid transparent;
-                border-radius: 6px;
-                background-color: {rgba(suggestion_rgb, 1.0)};
-                background-image: none;
-                min-height: 0px;
-                padding: 2px 8px;
-            }}
-
-            #vboard-main #suggestion-button label,
-            #vboard-main #suggestion-button:disabled label {{
-                color: rgb({rgb_css(text_rgb)});
-                font-size: {self.suggestion_font_size}px;
-            }}
-
-            #vboard-main #suggestion-button.has-suggestion {{
-                border: 1px solid rgb({rgb_css(text_rgb)});
-            }}
-
-            #vboard-main #suggestion-button.has-suggestion:hover {{
-                border: 1px solid {accent};
-                background-color: {rgba(hover_rgb, 1.0)};
-            }}
             """
         else:
             css = f"""
@@ -1970,9 +1575,11 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main headerbar {{
-                background-color: rgba({self.bg_color}, {self.opacity});
+                background: rgba({self.bg_color}, {self.opacity});
                 border: 0px;
                 box-shadow: none;
+                min-height: 0px;
+                padding: 4px;
             }}
 
             #vboard-main headerbar button {{
@@ -1985,7 +1592,7 @@ class VirtualKeyboard(Gtk.Window):
 
             #vboard-main headerbar .titlebutton {{
                 min-width: 50px;
-                min-height: 40px;
+                min-height: 20px;
             }}
 
             #vboard-main headerbar button label {{
@@ -2059,31 +1666,6 @@ class VirtualKeyboard(Gtk.Window):
                 color: {self.text_color};
                 padding: 5px;
             }}
-
-            #vboard-main #suggestion-bar {{
-                background-color: transparent;
-            }}
-
-            #vboard-main #suggestion-button {{
-                border: 1px solid transparent;
-                background-image: none;
-                min-height: 0px;
-                padding: 2px 8px;
-            }}
-
-            #vboard-main #suggestion-button label,
-            #vboard-main #suggestion-button:disabled label {{
-                color: {self.text_color};
-                font-size: {self.suggestion_font_size}px;
-            }}
-
-            #vboard-main #suggestion-button.has-suggestion {{
-                border: 1px solid {self.text_color};
-            }}
-
-            #vboard-main #suggestion-button.has-suggestion:hover {{
-                border: 1px solid #00CACB;
-            }}
             """
 
         try:
@@ -2112,16 +1694,22 @@ class VirtualKeyboard(Gtk.Window):
                 | Gdk.EventMask.POINTER_MOTION_MASK
             )
             button.connect("button-press-event", self.on_key_button_press_event, key_event)
-            button.connect("motion-notify-event", self.on_key_button_motion_event, key_event)
             button.connect("button-release-event", self.on_key_button_release_event, key_event)
             self.key_buttons[key_event] = button
             if key_event in self.modifiers:
                 self.modifier_buttons[key_event] = button
 
-            width = KEY_WIDTHS.get(key_event, 2)
-
+            width = self.get_button_width(key_event)
+            
             grid.attach(button, col, row_index, width, 1)
             col += width
+
+    def get_button_width(self, key_event):
+        key_widths = self.get_key_widths()
+        width = key_widths.get(key_event)
+        if width == None:
+            width = KEY_WIDTHS.get(key_event, 2)
+        return width
 
     def get_button_label(self, key_event):
         if key_event == "CapsLock":
@@ -2165,8 +1753,6 @@ class VirtualKeyboard(Gtk.Window):
     def set_caps_lock_active(self, active, update_system=True):
         active = bool(active)
         if update_system and active != self.caps_lock_active:
-            if self.gesture_controller is not None:
-                self.gesture_controller.note_non_gesture_key()
             self.backend.emit_key_press("CapsLock")
             self.backend.emit_key_release("CapsLock")
 
@@ -2192,12 +1778,11 @@ class VirtualKeyboard(Gtk.Window):
         if event.type in (Gdk.EventType._2BUTTON_PRESS, Gdk.EventType._3BUTTON_PRESS):
             return True
 
-        self.clear_suggestion_override(update=False)
-
         if event.button == 3:
             if key_event not in self.modifiers:
-                self.emit_shifted_key(key_event)
-            return True
+                self.backend.emit_key_press('Shift_L')
+                self.backend.emit_key_press(key_event)
+            return False
 
         if event.button != 1:
             return False
@@ -2207,31 +1792,17 @@ class VirtualKeyboard(Gtk.Window):
             self.reset_modifiers()
             return False
 
-
-        if self.gesture_controller is not None and self.gesture_controller.handle_key_press(
-            widget,
-            event,
-            key_event,
-        ):
-            return False
-
         self.backend.emit_key_press(key_event)
         return False
 
-    def on_key_button_motion_event(self, widget, event, key_event):
-        if self.gesture_controller is not None:
-            self.gesture_controller.handle_key_motion(widget, event)
-        return False
-
     def on_key_button_release_event(self, widget, event, key_event):
+        if event.button == 3:
+            if key_event not in self.modifiers:
+                self.backend.emit_key_release(key_event)
+                self.backend.emit_key_release('Shift_L')
+            return True
+        
         if event.button != 1:
-            return False
-
-        if self.gesture_controller is not None and self.gesture_controller.handle_key_release(
-            widget,
-            event,
-            key_event,
-        ):
             return False
         
         if key_event in self.modifiers:
@@ -2248,10 +1819,6 @@ class VirtualKeyboard(Gtk.Window):
                 self.emit_mod_release(key_event)
             return False
         self.backend.emit_key_release(key_event)
-        active_modifiers = self.modifiers
-        if self.gesture_controller is not None:
-            self.gesture_controller.note_non_gesture_key()
-        self.track_current_word(key_event, active_modifiers)
         self.reset_modifiers()
         return False
 
@@ -2260,11 +1827,7 @@ class VirtualKeyboard(Gtk.Window):
         self.emit_key(key_event)
         self.backend.emit_key_release('Shift_L')
 
-    def emit_key(self, key_event, modifiers=None):
-        active_modifiers = self.modifiers if modifiers is None else modifiers
-        if self.gesture_controller is not None:
-            self.gesture_controller.note_non_gesture_key()
-        self.track_current_word(key_event, active_modifiers)
+    def emit_key(self, key_event):
         self.backend.emit_key_press(key_event)
         self.backend.emit_key_release(key_event)
         self.reset_modifiers()
@@ -2275,64 +1838,12 @@ class VirtualKeyboard(Gtk.Window):
     def emit_mod_release(self, key_event):
         self.backend.emit_key_release(key_event)
 
-    def emit_text(self, text):
-        for char in text:
-            key_event, modifiers = self.character_to_key_event(char)
-            if key_event is None:
-                continue
-            self.backend.emit_key_press(key_event)
-            self.backend.emit_key_release(key_event)
-
     def reset_modifiers(self):
         for mod_key, active in self.modifiers.items():
             if active:
                 self.update_modifier(mod_key, False)
                 self.backend.emit_key_release(mod_key)
         self.update_key_labels()
-
-    def clear_suggestion_override(self, update=False):
-        has_gesture_commit = (
-            self.gesture_controller is not None and self.gesture_controller.has_committed_text()
-        )
-        if self.suggestion_override is None and not has_gesture_commit:
-            return
-
-        self.suggestion_override = None
-        if self.gesture_controller is not None:
-            self.gesture_controller.clear_committed_text()
-        if update:
-            self.update_suggestions()
-
-    def track_current_word(self, key_event, modifiers=None):
-        active_modifiers = self.modifiers if modifiers is None else modifiers
-        self.clear_suggestion_override(update=False)
-
-        if not self.text_prediction_enabled:
-            self.current_word = ""
-            return
-
-        if self.has_active_command_modifier(active_modifiers):
-            self.current_word = ""
-            self.update_suggestions()
-            return
-
-        if key_event == "Backspace":
-            self.current_word = self.current_word[:-1]
-            self.update_suggestions()
-            return
-
-        if key_event in {"Space", "Tab", "Enter", "Esc", "CapsLock", "←", "→", "↑", "↓"}:
-            self.current_word = ""
-            self.update_suggestions()
-            return
-
-        typed_char = self.key_event_to_character(key_event, active_modifiers)
-        if typed_char and all(char.isalpha() or char in {"'", "-"} for char in typed_char):
-            self.current_word += typed_char
-        else:
-            self.current_word = ""
-
-        self.update_suggestions()
 
     def has_active_command_modifier(self, modifiers=None):
         active_modifiers = self.modifiers if modifiers is None else modifiers
@@ -2357,74 +1868,6 @@ class VirtualKeyboard(Gtk.Window):
 
         return None
 
-    def update_suggestions(self):
-        if not self.text_prediction_enabled:
-            suggestions = []
-        elif self.suggestion_override is not None:
-            suggestions = self.suggestion_override
-        else:
-            suggestions = self.suggestion_engine.get_suggestions(
-                self.current_word,
-                SUGGESTION_LIMIT,
-            )
-
-        for index, button in enumerate(self.suggestion_buttons):
-            style_context = button.get_style_context()
-            if index < len(suggestions):
-                label = suggestions[index]
-                if self.suggestion_override is None:
-                    label = self.apply_suggestion_case(label)
-                button.set_label(label)
-                button.set_sensitive(True)
-                style_context.add_class("has-suggestion")
-            else:
-                button.set_label(" ")
-                button.set_sensitive(False)
-                style_context.remove_class("has-suggestion")
-            button.show()
-
-        self.suggestion_revealer.set_reveal_child(self.text_prediction_enabled)
-
-    def apply_suggestion_case(self, suggestion):
-        if self.current_word.isupper():
-            return suggestion.upper()
-        if self.current_word[:1].isupper() and self.current_word[1:].islower():
-            return suggestion.capitalize()
-        return suggestion
-
-    def on_suggestion_clicked(self, widget):
-        suggestion = widget.get_label().strip()
-        if not suggestion:
-            return
-
-        if (
-            self.gesture_controller is not None
-            and self.suggestion_override is not None
-            and self.gesture_controller.has_committed_text()
-        ):
-            self.gesture_controller.replace_committed_word(suggestion)
-            return
-
-        if not self.current_word:
-            return
-
-        completion = suggestion[len(self.current_word):]
-        if not completion:
-            return
-
-        for modifier in MODIFIER_KEYS:
-            if self.modifiers[modifier]:
-                self.update_modifier(modifier, False)
-
-        for char in completion:
-            key_event, modifiers = self.character_to_key_event(char)
-            if key_event is None:
-                continue
-            self.backend.emit_key_press(key_event)
-            self.backend.emit_key_release(key_event)
-
-        self.current_word = suggestion
-        self.update_suggestions()
 
     def character_to_key_event(self, char):
         modifiers = {modifier: False for modifier in MODIFIER_KEYS}
@@ -2457,19 +1900,6 @@ class VirtualKeyboard(Gtk.Window):
                 self.text_color = self.config.get("DEFAULT", "text_color", fallback="white")
                 self.style_variant = self.config.get(
                     "DEFAULT", "style_variant", fallback="classic"
-                )
-                self.gesture_enabled = self.config.getboolean(
-                    "DEFAULT", "gesture_enabled", fallback=True
-                )
-                self.gesture_visual_feedback_enabled = self.config.getboolean(
-                    "DEFAULT",
-                    "gesture_visual_feedback_enabled",
-                    fallback=True,
-                )
-                self.text_prediction_enabled = self.config.getboolean(
-                    "DEFAULT",
-                    "text_prediction_enabled",
-                    fallback=True,
                 )
                 self.start_minimized = self.config.getboolean(
                     "DEFAULT",
@@ -2505,12 +1935,7 @@ class VirtualKeyboard(Gtk.Window):
             "opacity": self.opacity,
             "text_color": self.text_color,
             "style_variant": self.style_variant,
-            "text_prediction_enabled": str(self.text_prediction_enabled),
             "start_minimized": str(self.start_minimized),
-            "gesture_enabled": str(self.gesture_enabled),
-            "gesture_visual_feedback_enabled": str(
-                self.gesture_visual_feedback_enabled
-            ),
             "keyboard_layout": self.keyboard_layout,
             "width": self.width,
             "height": self.height,
