@@ -547,6 +547,7 @@ class VirtualKeyboard(Gtk.Window):
         self.header = Gtk.HeaderBar()
         self.header.set_title(APP_DISPLAY_NAME)
         self.header.set_show_close_button(True)
+        self.header.set_has_subtitle(False)
         self.buttons = []
         self.key_buttons = {}
         self.modifier_buttons = {}
@@ -988,6 +989,10 @@ class VirtualKeyboard(Gtk.Window):
                     break
 
         self.color_combobox.set_active(active_index)
+        self.color_combobox.set_no_show_all(True)
+        for button in self.buttons:
+            if button.get_label() != "☰":
+                button.set_no_show_all(True)
 
     def open_settings_dialog(self, widget=None):
         if self.settings_dialog is not None:
@@ -1235,34 +1240,24 @@ class VirtualKeyboard(Gtk.Window):
         if self.style_variant == "onboard":
             css = f"""
             #vboard-main {{
-                background-color: {rgba((18, 24, 33), 1.0)};
-                background-image: linear-gradient(
-                    to bottom,
-                    {rgba((28, 35, 46), 1.0)},
-                    {rgba((18, 24, 33), 1.0)}
-                );
+                background: {rgba((18, 24, 33), 1.0)};
                 border: 1px solid {rgba((7, 11, 18), 0.95)};
-                border-radius: 16px;
                 color: {rgba((239, 243, 250), 1.0)};
             }}
 
             #vboard-main headerbar {{
-                background-color: {rgba((31, 39, 53), 0.96)};
-                background-image: linear-gradient(
-                    to bottom,
-                    {rgba((52, 61, 78), 0.96)},
-                    {rgba((31, 39, 53), 0.96)}
-                );
+                background: {rgba((18, 24, 33), 1.0)};
                 border: 0px;
                 border-bottom: 1px solid {rgba((8, 12, 19), 0.9)};
                 box-shadow: none;
                 padding: 4px 6px;
+                min-height: 0px;
             }}
 
             #vboard-main headerbar button {{
                 min-width: 40px;
                 min-height: 20px;
-                padding: 0px;
+                padding: 4px;
                 border: 1px solid {rgba((13, 21, 33), 1.0)};
                 border-radius: 8px;
                 margin: 0px 2px;
@@ -1392,7 +1387,6 @@ class VirtualKeyboard(Gtk.Window):
                 min-width: 60px;
                 min-height: 20px;
                 border: 1px solid {rgba((17, 24, 36), 1.0)};
-                border-radius: 8px;
                 color: {rgba((247, 248, 251), 1.0)};
                 background-color: {rgba((51, 64, 89), 1.0)};
                 background-image: linear-gradient(
@@ -1421,7 +1415,6 @@ class VirtualKeyboard(Gtk.Window):
                 color: {rgba((239, 243, 250), 1.0)};
                 padding: 5px;
                 border: 1px solid {rgba((13, 21, 33), 1.0)};
-                border-radius: 8px;
                 background-image: linear-gradient(
                     to bottom,
                     {rgba((69, 80, 101), 1.0)},
@@ -1432,7 +1425,7 @@ class VirtualKeyboard(Gtk.Window):
         elif self.style_variant == "enhanced":
             base_rgb = parse_rgb_value(self.bg_color)
             window_rgb = adjust_rgb(base_rgb, -40)
-            header_rgb = adjust_rgb(base_rgb, -18)
+            header_rgb = adjust_rgb(base_rgb, -40)
             key_rgb = adjust_rgb(base_rgb, 30)
             hover_rgb = adjust_rgb(base_rgb, 48)
             pressed_rgb = adjust_rgb(base_rgb, 78)
@@ -1445,10 +1438,11 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main headerbar {{
-                background-color: {rgba(header_rgb, 1.0)};
+                background: {rgba(header_rgb, 1.0)};
                 border: 0px;
                 box-shadow: none;
                 padding: 4px 6px;
+                min-height: 0px;
             }}
 
             #vboard-main headerbar button {{
@@ -1581,9 +1575,11 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main headerbar {{
-                background-color: rgba({self.bg_color}, {self.opacity});
+                background: rgba({self.bg_color}, {self.opacity});
                 border: 0px;
                 box-shadow: none;
+                min-height: 0px;
+                padding: 4px;
             }}
 
             #vboard-main headerbar button {{
