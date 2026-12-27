@@ -1,4 +1,15 @@
 # <img src="io.github.archisman-panigrahi.vboard.svg" align="left" width="100" height="100">  <br> vboard
+> [!NOTE]  
+> This is a fork of vboard, with following changes to suit my personal needs. 
+>
+> * Modifiers, such as Ctrl or Shift are usable in other programs, to e.g. select multiple items in a file browser or graphics software
+> * It's possible to press and hold keys by using mouse press and release events. Repetitions are produced naturally by the system, not artificially by vboard. This way you can e.g. control games with vboard
+> * Key widths can be defined per layout to give more flexibility
+> * Added keys like Home, End, Page Up/Down, Delete
+> * Keyboards can be scaled much smaller
+> * Hide options in the title by default
+> * Removed suggestions and gestures, as they are not useful for me
+
 *A virtual keyboard for GNU/Linux with Wayland support on KDE Plasma, plus GNOME support via Xwayland, and Ctrl, Alt, Tab and Super (Meta/Win) keys.*
 
 *Wayland-compatible on KDE Plasma; also works on GNOME via Xwayland*.
@@ -9,7 +20,7 @@ It supports many themes, as you can see below:
 
 <img src="screenshots/Screenshot_1_enhanced_lavendar.png" width="600">
 
-<img src="screenshots/stitched.gif" width="600">
+<img src="screenshots/Screenshot_2_white.png" width="600">
 
 ## Overview
 vboard is a lightweight, customizable virtual keyboard designed for Linux desktop systems. It runs as a Wayland-compatible on-screen keyboard on KDE Plasma, and also works on GNOME by falling back to Xwayland. It provides a full on-screen keyboard with modifier keys such as Ctrl, Alt, and Super (Meta/Win), which makes it especially useful for:
@@ -27,8 +38,6 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Modifier key support**: Provide Ctrl, Alt, Tab and Super (Meta/Win) keys
 - **Desktop compatibility**: Native Wayland-friendly behavior on KDE Plasma, with GNOME support via Xwayland fallback
 - **Hold for repetitive clicks**: Keep holding the mouse button to trigger repeated clicks
-- **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with vboard
-- **Gesture typing**: Swipe across letter keys and vboard will decode the path into a word
 - **Compact interface**: Headerbar with minimal controls to save screen space
 - **Tray icon support**: Keeps vboard running in the background and you can quickly reopen it when needed
 - **uinput input backend**: Injects keys through Linux `uinput`
@@ -85,20 +94,11 @@ For Debian/Ubuntu, Fedora, Arch, and other distributions, install the dependenci
 ```bash
 sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-uinput gir1.2-ayatanaappindicator3-0.1 meson ninja-build --no-install-recommends
 ```
-Optional for word suggestions:
-```bash
-sudo apt install hunspell-en-us
-```
-
 **For Fedora-based distributions:**
+
 ```bash
 sudo dnf install python3-gobject python3-cairo gtk3 python3-uinput python3-setuptools libappindicator-gtk3 meson ninja-build
 ```
-Optional for word suggestions:
-```bash
-sudo dnf install hunspell-en-US
-```
-
 In Fedora KDE, you will also have to create a symlink for qdbus
 ```
 sudo ln -sf /usr/bin/qdbus-qt6 /usr/local/bin/qdbus6
@@ -108,12 +108,7 @@ sudo ln -sf /usr/bin/qdbus-qt6 /usr/local/bin/qdbus6
 ```bash
 sudo pacman -S python-gobject gtk3 python-uinput python-cairo libayatana-appindicator meson ninja
 ```
-Optional for word suggestions:
-```bash
-sudo pacman -S hunspell-en_us
-```
-
-### 2. Clone the repository
+### Clone the repository
 
 ```bash
 git clone https://github.com/archisman-panigrahi/vboard.git
@@ -171,8 +166,6 @@ When launched, vboard presents a compact keyboard with a minimal interface. The 
 - Standard QWERTY layout keys
 - Arrow keys
 - Modifier keys (Shift, Ctrl, Alt, Super)
-- Header-bar suggestions that appear while typing words through vboard when a system Hunspell dictionary is available
-- Experimental swipe typing on alphabetic keys: drag across the intended letters and release to insert the best matching dictionary word
 
 ### Interface Controls
 - ☰ (menu) - Toggle visibility of other interface controls
@@ -180,7 +173,7 @@ When launched, vboard presents a compact keyboard with a minimal interface. The 
 - `+ -` Increase opacity
 - `- -` Decrease opacity
 - **Background dropdown** - Change the keyboard background color or pick an enhanced color theme
-- **Right-click a key** - Send Shift + that key once
+- **Right-click a key** - Press Shift + that key
 - **Tray icon click** - Hide or show vboard
 - **Tray icon right-click** - Open tray controls when the tray backend supports a separate context menu
 
@@ -188,8 +181,6 @@ When launched, vboard presents a compact keyboard with a minimal interface. The 
 vboard saves its settings to `~/.config/vboard/settings.conf`. This configuration file stores:
 - Background color
 - Theme style
-- Text prediction enabled/disabled state
-- Gesture typing enabled/disabled state
 - Start minimized enabled/disabled state
 - Keyboard layout
 - Opacity level
@@ -210,7 +201,7 @@ User layouts can be added or overridden in:
 ~/.config/vboard/layouts/
 ```
 
-Each layout file defines an `id`, display `label`, `rows`, optional key `labels`, and optional `shifted` output. To customize a packaged layout, copy its JSON file into `~/.config/vboard/layouts/`, edit it, and restart vboard.
+Each layout file defines an `id`, display `label`, `rows`, optional key ` widths`, key `labels`, and optional `shifted` output. To customize a packaged layout, copy its JSON file into `~/.config/vboard/layouts/`, edit it, and restart vboard.
 
 ## Troubleshooting
 
