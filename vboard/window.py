@@ -275,10 +275,11 @@ class StatusNotifierTrayIcon:
         invocation,
     ):
         if method_name == "GetLayout":
+            parent_id, _depth, _property_names = parameters.unpack()
             invocation.return_value(
                 GLib.Variant(
                     "(u(ia{sv}av))",
-                    (self.menu_revision, self.get_menu_layout()),
+                    (self.menu_revision, self.get_menu_layout(parent_id)),
                 )
             )
             return
@@ -410,11 +411,16 @@ class StatusNotifierTrayIcon:
             (item_id, self.get_menu_properties(item_id), children or []),
         )
 
-    def get_menu_layout(self):
+    def get_menu_layout(self, parent_id=0):
         layout_children = [
             self.menu_layout_item(self.layout_item_id(index))
             for index, _choice in enumerate(self.window.keyboard_layout_choices)
         ]
+        if parent_id == self.MENU_LAYOUT_ID:
+            return (parent_id, self.get_menu_properties(parent_id), layout_children)
+        if parent_id != 0:
+            return (parent_id, self.get_menu_properties(parent_id), [])
+
         children = []
         for item_id, _properties in self.menu_rows():
             if item_id == self.MENU_LAYOUT_ID:
@@ -687,7 +693,7 @@ class VirtualKeyboard(Gtk.Window):
         tray_menu.append(self.tray_start_minimized_item)
 
         tray_menu.append(Gtk.SeparatorMenuItem())
-        """
+        
         layout_item = Gtk.MenuItem(label="Keyboard Layout")
         layout_menu = Gtk.Menu()
         self.tray_layout_items = {}
@@ -708,7 +714,7 @@ class VirtualKeyboard(Gtk.Window):
         tray_menu.append(layout_item)
 
         tray_menu.append(Gtk.SeparatorMenuItem())
-        """
+        
         about_item = Gtk.MenuItem(label="About")
         about_item.connect("activate", self.on_tray_about)
         tray_menu.append(about_item)
