@@ -1785,8 +1785,8 @@ class VirtualKeyboard(Gtk.Window):
         if event.button == 3:
             if key_event not in self.modifiers:
                 self.backend.emit_key_press('Shift_L')
-                #self.backend.emit_key_press(key_event)
-            return True
+                self.backend.emit_key_press(key_event)
+            return False
 
         if event.button != 1:
             return False
@@ -1800,14 +1800,14 @@ class VirtualKeyboard(Gtk.Window):
         return False
 
     def on_key_button_release_event(self, widget, event, key_event):
-        if event.button != 1:
-            return False
-        
         if event.button == 3:
             if key_event not in self.modifiers:
-                self.backend.emit_key_release('Shift_L')
                 self.backend.emit_key_release(key_event)
+                self.backend.emit_key_release('Shift_L')
             return True
+        
+        if event.button != 1:
+            return False
         
         if key_event in self.modifiers:
             self.update_modifier(key_event, not self.modifiers[key_event])
